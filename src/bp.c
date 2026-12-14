@@ -1374,6 +1374,27 @@ eng_ok2start(void) {
 }
 
 /*
+ * main_intf() runs from the status_check timer and calls acf_is_airliner()
+ * and acf_on_gnd_stopped() whether or not bp_init() has run. Normally the
+ * PLANE_LOADED message triggers bp_init() first, but after a plugin
+ * reload (e.g. DataRefTool's "Reload plugins") no such message arrives,
+ * and reading the zeroed drs entries tripped a libacfutils assertion.
+ * Look up the datarefs used there on demand; bp_init() clears and
+ * re-finds them as before.
+ */
+static void
+status_drs_find(void) {
+    if (drs.onground_any.dr != NULL)
+        return;
+    fdr_find(&drs.onground_any, "sim/flightmodel/failures/onground_any");
+    fdr_find(&drs.local_vx, "sim/flightmodel/position/local_vx");
+    fdr_find(&drs.local_vy, "sim/flightmodel/position/local_vy");
+    fdr_find(&drs.local_vz, "sim/flightmodel/position/local_vz");
+    fdr_find(&drs.gear_deploy, "sim/aircraft/parts/acf_gear_deploy");
+    fdr_find(&drs.mtow, "sim/aircraft/weight/acf_m_max");
+}
+
+/*
  * Determines if an aircraft is likely to be an airliner.
  */
 bool_t
@@ -1383,6 +1404,7 @@ acf_is_airliner(void) {
     enum {
         AIRLINE_MIN_MTOW = 7000
     };
+    status_drs_find();
     bool_t result = (dr_getf(&drs.mtow) >= AIRLINE_MIN_MTOW &&
                      !bp.acf.model_flags.is_experimental &&
                      (!bp.acf.model_flags.is_general_aviation || bp.acf.model_flags.is_airliner ) &&
@@ -2343,29 +2365,9 @@ audio_sys_init(void) {
 
 
 
-/*
- * main_intf() runs from the status_check timer and calls
- * acf_on_gnd_stopped() whether or not bp_init() has run. Normally the
- * PLANE_LOADED message triggers bp_init() first, but after a plugin
- * reload (e.g. DataRefTool's "Reload plugins") no such message arrives,
- * and reading the zeroed drs entries tripped a libacfutils assertion.
- * Look up the datarefs used here on demand; bp_init() clears and
- * re-finds them as before.
- */
-static void
-gnd_stopped_drs_find(void) {
-    if (drs.onground_any.dr != NULL)
-        return;
-    fdr_find(&drs.onground_any, "sim/flightmodel/failures/onground_any");
-    fdr_find(&drs.local_vx, "sim/flightmodel/position/local_vx");
-    fdr_find(&drs.local_vy, "sim/flightmodel/position/local_vy");
-    fdr_find(&drs.local_vz, "sim/flightmodel/position/local_vz");
-    fdr_find(&drs.gear_deploy, "sim/aircraft/parts/acf_gear_deploy");
-}
-
 static bool_t
 acf_on_gnd_stopped(const char **reason) {
-    gnd_stopped_drs_find();
+    status_drs_find();
     if (dr_geti(&drs.onground_any) != 1) {
         if (reason != NULL) {
             *reason = _("Pushback failure: aircraft not on ground.");

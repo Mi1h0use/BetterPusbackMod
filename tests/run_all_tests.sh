@@ -32,6 +32,9 @@ python3 "$test_dir/run_fast_brake_controller_tests.py"
 printf 'Running nosewheel animation producer contract tests\n'
 python3 "$test_dir/run_nosewheel_status_tests.py"
 
+printf 'Running plugin reload status tests\n'
+python3 "$test_dir/run_reload_status_tests.py"
+
 printf 'Running optional legacy route recall/save regression tests\n'
 python3 "$test_dir/run_classic_route_tests.py"
 
