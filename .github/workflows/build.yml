@@ -95,16 +95,33 @@ jobs:
           echo "Building $version"
           echo "name=$version" >> "$GITHUB_OUTPUT"
 
+      # The package mirror can stall in the middle of a download, so each
+      # attempt has a time limit. A retry keeps what was already downloaded.
       - name: Install build tools
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential cmake pkg-config gettext unzip \
-            automake autoconf libtool \
-            libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxcursor-dev \
-            libasound2-dev libpulse-dev portaudio19-dev libsoundio-dev \
-            qtbase5-dev qtchooser qt5-qmake qtbase5-dev-tools \
-            mingw-w64 gcc-mingw-w64 g++-mingw-w64 libz-mingw-w64-dev
+          packages=(
+            build-essential cmake pkg-config gettext unzip
+            automake autoconf libtool
+            libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxcursor-dev
+            libasound2-dev libpulse-dev portaudio19-dev libsoundio-dev
+            qtbase5-dev qtchooser qt5-qmake qtbase5-dev-tools
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 mingw-w64-x86-64-dev
+            libz-mingw-w64-dev
+          )
+          apt=(sudo timeout -k 10 180 apt-get
+            -o Acquire::Retries=3 -o Acquire::http::Timeout=20)
+          attempt=1
+          until "${apt[@]}" update &&
+              "${apt[@]}" install -y --download-only "${packages[@]}"; do
+            if [ "$attempt" -ge 4 ]; then
+              echo "::error::Could not download the build tools"
+              exit 1
+            fi
+            echo "Download attempt $attempt failed or stalled, trying again"
+            attempt=$((attempt + 1))
+          done
+          sudo apt-get install -y "${packages[@]}"
 
       # Building libacfutils and the libraries it bundles takes most of a
       # first run. Restore and save are separate steps so the result is kept
