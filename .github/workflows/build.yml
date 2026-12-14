@@ -35,6 +35,8 @@ jobs:
         with:
           path: BetterPusbackMod
           persist-credentials: false
+          # Some tests compare against older commits.
+          fetch-depth: 0
 
       - name: Check out libacfutils sources
         uses: actions/checkout@v6
