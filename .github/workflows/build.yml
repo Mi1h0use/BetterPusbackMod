@@ -38,6 +38,14 @@ jobs:
           # Some tests compare against older commits.
           fetch-depth: 0
 
+      # run_classic_route_tests.py compares against these releases. Forks
+      # don't always have the tags, so get them from the original repository.
+      - name: Fetch older release tags
+        working-directory: BetterPusbackMod
+        run: |
+          git fetch https://github.com/olivierbutler/BetterPusbackMod.git \
+            tag v1.13 tag v1.14
+
       - name: Check out libacfutils sources
         uses: actions/checkout@v6
         with:
