@@ -1,0 +1,154 @@
+name: Build plugin
+
+# Runs the regression tests, then cross-compiles the Windows and Linux plugin
+# and uploads the complete BetterPushback folder as a downloadable zip.
+# macOS is not built here.
+
+on:
+  push:
+    branches: [main, 'fix/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Naming bash explicitly also turns on pipefail.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # libacfutils has no releases, so pin an exact commit to keep builds
+  # repeatable. Changing it also makes the next run rebuild the cached copy.
+  LIBACFUTILS_REF: 0358dd50cfc909810efb46456c2de5182b5079ff
+
+jobs:
+  test:
+    name: Regression tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      # The tests and src/CMakeLists.txt both expect libacfutils to sit right
+      # beside this repository, so each gets its own folder.
+      - name: Check out BetterPushback
+        uses: actions/checkout@v6
+        with:
+          path: BetterPusbackMod
+          persist-credentials: false
+
+      - name: Check out libacfutils sources
+        uses: actions/checkout@v6
+        with:
+          repository: olivierbutler/libacfutils
+          ref: ${{ env.LIBACFUTILS_REF }}
+          path: libacfutils
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            SDK
+
+      - name: Run tests
+        run: sh BetterPusbackMod/tests/run_all_tests.sh
+
+  build:
+    name: Build (Windows and Linux)
+    needs: test
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out BetterPushback
+        uses: actions/checkout@v6
+        with:
+          path: BetterPusbackMod
+          persist-credentials: false
+          # The plugin takes its version number from the nearest tag.
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        working-directory: BetterPusbackMod
+        run: |
+          version="$(git describe --tags)"
+          echo "Building $version"
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config gettext unzip \
+            automake autoconf libtool \
+            libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxcursor-dev \
+            libasound2-dev libpulse-dev portaudio19-dev libsoundio-dev \
+            qtbase5-dev qtchooser qt5-qmake qtbase5-dev-tools \
+            mingw-w64 gcc-mingw-w64 g++-mingw-w64 libz-mingw-w64-dev
+
+      # Building libacfutils and the libraries it bundles takes most of a
+      # first run. Restore and save are separate steps so the result is kept
+      # even when a later step fails.
+      - name: Restore built libacfutils
+        id: libacfutils-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: libacfutils
+          key: libacfutils-ubuntu-22.04-${{ env.LIBACFUTILS_REF }}-v1
+
+      - name: Check out libacfutils
+        if: steps.libacfutils-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: olivierbutler/libacfutils
+          ref: ${{ env.LIBACFUTILS_REF }}
+          path: libacfutils
+          persist-credentials: false
+
+      - name: Build libacfutils
+        if: steps.libacfutils-cache.outputs.cache-hit != 'true'
+        working-directory: libacfutils
+        run: |
+          ./build_deps
+          (cd qmake && ./build-win-lin)
+          # build-win-lin can exit with 0 after a failed compile, so make sure
+          # both libraries really exist before they are cached.
+          ls -l qmake/win64/libacfutils.a qmake/lin64/libacfutils.a
+
+      - name: Save built libacfutils
+        if: steps.libacfutils-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: libacfutils
+          key: ${{ steps.libacfutils-cache.outputs.cache-primary-key }}
+
+      - name: Build plugin
+        working-directory: BetterPusbackMod
+        run: ./build_release
+
+      # build_release doesn't stop when copying an asset fails, and X-Plane
+      # can't load a plugin that needs a MinGW DLL missing from the user's PC.
+      - name: Check plugin folder
+        working-directory: BetterPusbackMod/BetterPushback
+        run: |
+          ls -l win_x64/BetterPushback.xpl lin_x64/BetterPushback.xpl
+          ls -d BetterPushback_doors.cfg data/{fonts,icons,msgs,po} \
+            objects/{override,tugs,wing_walker}
+          x86_64-w64-mingw32-objdump -p win_x64/BetterPushback.xpl \
+            | sed -n 's/^.*DLL Name: //p' | sort -f > "$RUNNER_TEMP/dlls.txt"
+          cat "$RUNNER_TEMP/dlls.txt"
+          grep -qi '^XPLM_64\.dll' "$RUNNER_TEMP/dlls.txt"
+          if grep -i '^lib' "$RUNNER_TEMP/dlls.txt"; then
+            echo "::error::The Windows plugin needs the MinGW DLLs listed above"
+            exit 1
+          fi
+
+      # Upload the parent folder so the zip contains BetterPushback/ itself.
+      - name: Prepare download
+        run: |
+          mkdir dist
+          mv BetterPusbackMod/BetterPushback dist/
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v6
+        with:
+          name: BetterPushback-${{ steps.version.outputs.name }}
+          path: dist
+          if-no-files-found: error
