@@ -50,7 +50,18 @@ jobs:
       # Some tests use paths relative to the repository root.
       - name: Run tests
         working-directory: BetterPusbackMod
-        run: sh tests/run_all_tests.sh
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          if ! sh tests/run_all_tests.sh 2>&1 | tee "$log"; then
+            # Repeat the failure as an annotation, so it shows on the run page.
+            message="$(grep '^Running' "$log" | tail -n 1
+              grep -E 'error:|Error|[Aa]ssert|FAIL' "$log" | head -n 20
+              echo '...'
+              tail -n 10 "$log")"
+            message="${message//'%'/%25}"
+            echo "::error title=Regression tests failed::${message//$'\n'/%0A}"
+            exit 1
+          fi
 
   build:
     name: Build (Windows and Linux)
