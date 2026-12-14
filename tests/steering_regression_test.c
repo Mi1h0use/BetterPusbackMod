@@ -32,6 +32,13 @@ log_impl(const char *file, int line, const char *format, ...)
     fputc('\n', stderr);
 }
 
+/* log.h's unused log_xplm_cb() calls this, and GCC keeps that at -O0. */
+void
+XPLMDebugString(const char *str)
+{
+    fputs(str, stderr);
+}
+
 static void
 close_to(double got, double expected, double tolerance)
 {
