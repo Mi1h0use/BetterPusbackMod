@@ -47,8 +47,10 @@ jobs:
             src
             SDK
 
+      # Some tests use paths relative to the repository root.
       - name: Run tests
-        run: sh BetterPusbackMod/tests/run_all_tests.sh
+        working-directory: BetterPusbackMod
+        run: sh tests/run_all_tests.sh
 
   build:
     name: Build (Windows and Linux)
